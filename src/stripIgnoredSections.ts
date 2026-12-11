@@ -65,9 +65,11 @@ export function normalizeNewlines(text: string): string {
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 
-// Replaces every character except newlines, so offsets and line structure stay the same.
+// Replaces every character except newlines with a plain letter, so offsets and line structure stay
+// the same and the comment reads as ordinary text. (Spaces would make an inline comment look like
+// deep indentation, which marked treats as code and which then ends the surrounding list.)
 function blank(text: string): string {
-  return text.replace(/[^\n]/g, ' ');
+  return text.replace(/[^\n]/g, 'x');
 }
 
 // Index ranges of inline code spans on one line, e.g. `<!--`.
@@ -79,7 +81,7 @@ function codeSpanRanges(line: string): Array<[number, number]> {
 }
 
 /**
- * Blanks HTML comments (outside fenced code) with spaces of the same length, so the parser never
+ * Blanks HTML comments (outside fenced code) with filler text of the same length, so the parser never
  * sees a heading or list inside one. A `<!--` inside an inline code span does not open a comment,
  * and a comment that is never closed runs to the end only when `<!--` starts its line.
  */

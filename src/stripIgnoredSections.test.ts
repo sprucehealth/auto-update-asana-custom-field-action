@@ -289,6 +289,16 @@ describe('HTML comments', () => {
   });
 });
 
+describe('inline comments in a checklist item', () => {
+  it('keeps the whole item (including text after a multi-line comment) in the list', () => {
+    const body = `# Before Merge\n\n- [x] QA <!-- if not obvious,\nadd links below --> [Validate x](${taskLink('200')}\nmore text\nlast line)\n\n# Asana\n\n${taskLink('300')}\n`;
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: ['300'],
+      ignoredTaskGIDs: ['200'],
+    });
+  });
+});
+
 describe('level-1 Before Merge (recorded decision)', () => {
   it('ignores lists in later ## sections until a heading of the same or higher level', () => {
     const body = `# Before Merge\n\n- [ ] step\n\n## Author's Notes\n\n- Implements ${link('100')}\n`;
