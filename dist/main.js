@@ -90,7 +90,10 @@ async function run() {
             .map((label) => label.trim())
             .filter(Boolean);
         const labelToApplyToPRWhenApproved = core.getInput('labelToApplyToPRWhenApproved');
-        const taskIDs = (0, getAsanaTaskGIDsFromText_1.getAsanaTaskGIDsFromText)(body);
+        const { taskGIDs: taskIDs, ignoredTaskGIDs } = (0, getAsanaTaskGIDsFromText_1.getAsanaTaskGIDsAndIgnoredFromText)(body);
+        if (ignoredTaskGIDs.length > 0) {
+            core.info(`🙈 Ignoring ${ignoredTaskGIDs.length} Asana link(s) under Before Merge/After Merge/Reviewer Notes: ${ignoredTaskGIDs.join(', ')}`);
+        }
         for (const taskID of taskIDs) {
             core.info(`🎬 Attempting to update mentioned task ${taskID}`);
             const client = asana.Client.create().useAccessToken(asanaToken);
