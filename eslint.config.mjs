@@ -22,6 +22,12 @@ export default [
       // Add any custom rules here
     },
   },
+  {
+    files: ['**/*.test.ts'],
+    languageOptions: {
+      globals: { describe: 'readonly', it: 'readonly', expect: 'readonly' },
+    },
+  },
   prettierConfig,
   {
     ignores: ['dist/**', 'lib/**', 'node_modules/**', 'jest.config.js'],

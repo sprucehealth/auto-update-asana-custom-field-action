@@ -1,9 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getAsanaTaskGIDsFromText = void 0;
+const stripIgnoredSections_1 = require("./stripIgnoredSections");
 // getAsanaTaskGIDsFromText function copied from /diffy-mcdiffface/functions/updatePRBodyWithAsanaTaskURLs.ts
 function getAsanaTaskGIDsFromText(text) {
-    const asanaTaskGIDsInBodySorted = text
+    const asanaTaskGIDsInBodySorted = (0, stripIgnoredSections_1.stripIgnoredSections)(text)
         .split('\r\n')
         .flatMap((line) => line.split('\n'))
         .flatMap((line) => {
