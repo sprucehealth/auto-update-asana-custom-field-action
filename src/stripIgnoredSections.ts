@@ -63,7 +63,8 @@ export function normalizeNewlines(text: string): string {
     );
 }
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_OPEN = /^ *(`{3,}|~{3,})/;
+const FENCE_CLOSE = /^ *(`{3,}|~{3,})\s*$/;
 
 // Replaces every character except newlines with a plain letter, so offsets and line structure stay
 // the same and the comment reads as ordinary text. (Spaces would make an inline comment look like
@@ -81,11 +82,15 @@ function codeSpanRanges(line: string): Array<[number, number]> {
 }
 
 /**
- * Blanks HTML comments (outside fenced code) with filler text of the same length, so the parser never
- * sees a heading or list inside one. A `<!--` inside an inline code span does not open a comment,
- * and a comment that is never closed runs to the end only when `<!--` starts its line.
+ * Blanks HTML comments (outside fenced code, which may be nested in list items) with filler text
+ * of the same length, so the parser never sees a heading or list inside one. Returns the blanked
+ * text and the ranges that were blanked.
+ *
+ * A `<!--` inside an inline code span does not open a comment. A comment that is never closed
+ * runs to the end only when `<!--` starts its line. An opener in the middle of a line only
+ * closes at a `-->` before the next blank line (otherwise it is plain text, as on GitHub).
  */
-function blankHtmlComments(source: string): string {
+function blankHtmlComments(source: string): { text: string; comments: TextRange[] } {
   const lines = source.split('\n');
   const lineStarts: number[] = [];
   let offset = 0;
@@ -94,7 +99,7 @@ function blankHtmlComments(source: string): string {
     offset += line.length + 1;
   }
 
-  let result = source;
+  const comments: TextRange[] = [];
   let fence: { char: string; length: number } | null = null;
   let lineIndex = 0;
   let col = 0;
@@ -103,7 +108,7 @@ function blankHtmlComments(source: string): string {
     const line = lines[lineIndex];
     if (col === 0) {
       if (fence) {
-        const close = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+        const close = line.match(FENCE_CLOSE);
         if (close && close[1][0] === fence.char && close[1].length >= fence.length) {
           fence = null;
         }
@@ -130,18 +135,24 @@ function blankHtmlComments(source: string): string {
     }
 
     const absOpener = lineStarts[lineIndex] + opener;
-    const closeAt = source.indexOf('-->', absOpener + 4);
+    const startsLine = line.slice(0, opener).trim() === '';
+    let closeAt = source.indexOf('-->', absOpener + 4);
+    if (closeAt !== -1 && !startsLine) {
+      const blankLine = source.slice(absOpener).search(/\n[ \t]*\n/);
+      if (blankLine !== -1 && closeAt > absOpener + blankLine) {
+        closeAt = -1;
+      }
+    }
     if (closeAt === -1) {
-      if (line.slice(0, opener).trim() === '') {
-        result = result.slice(0, absOpener) + blank(result.slice(absOpener));
+      if (startsLine) {
+        comments.push({ start: absOpener, end: source.length });
         break;
       }
       col = opener + 4;
       continue;
     }
     const absEnd = closeAt + 3;
-    result =
-      result.slice(0, absOpener) + blank(result.slice(absOpener, absEnd)) + result.slice(absEnd);
+    comments.push({ start: absOpener, end: absEnd });
     // Continue scanning right after the comment.
     let next = lineIndex;
     while (next + 1 < lines.length && lineStarts[next + 1] <= absEnd) {
@@ -150,67 +161,146 @@ function blankHtmlComments(source: string): string {
     lineIndex = next;
     col = absEnd - lineStarts[next];
   }
-  return result;
+
+  let text = source;
+  for (const range of comments) {
+    text =
+      text.slice(0, range.start) +
+      blank(text.slice(range.start, range.end)) +
+      text.slice(range.end);
+  }
+  return { text, comments };
 }
+
+const newlineCount = (text: string): number => (text.match(/\n/g) ?? []).length;
 
 /**
  * Returns the character ranges (in `normalizeNewlines(text)`) whose Asana links must be ignored:
  * for each `Before Merge`, `After Merge` or `Reviewer Notes` section, everything from its heading
- * through the end of the last list in the section (a list inside a blockquote counts). That
- * includes paragraphs, tables, sub-headings and link reference definitions between checkboxes.
- * Content after the last list, such as a bare implementation-task link, is not included.
+ * through the end of the last list in the section (a list inside a blockquote counts, ending at
+ * the list itself). That includes paragraphs, tables, sub-headings and link reference definitions
+ * between checkboxes. Content after the last list, such as a bare implementation-task link, is not
+ * included.
  *
- * The body is parsed as CommonMark (via marked's lexer). A heading matches on its visible text,
- * case-insensitively, ignoring a trailing colon; ATX and Setext headings both count. A section
- * ends at the next heading of the same or a higher level, or a horizontal rule. Headings inside
- * HTML comments, code and list items are never section boundaries.
+ * The body is parsed as CommonMark (via marked's lexer). A heading matches on its visible text
+ * (HTML comments excluded), case-insensitively, ignoring a trailing colon; ATX and Setext
+ * headings both count. A section ends at the next heading of the same or a higher level, or a
+ * horizontal rule (including a `---` that only looks like a Setext underline because a comment
+ * sits above it). Headings inside HTML comments, code and list items are never section boundaries.
  *
  * Offsets come from locating each token's raw text in the source, which also covers text the
  * lexer emits no token for (link reference definitions). The body itself is never rebuilt.
  */
 export function findIgnoredRanges(text: string): TextRange[] {
-  const source = blankHtmlComments(normalizeNewlines(text));
-  const tokens = lexer(source);
+  const original = normalizeNewlines(text);
+  const { text: source, comments } = blankHtmlComments(original);
+  const tokens = lexer(source.trimEnd());
 
-  // Start and end offset of every token in the source.
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === '\n') {
+      lineStarts.push(i + 1);
+    }
+  }
+  const lineOf = (offset: number): number => {
+    let line = 0;
+    while (line + 1 < lineStarts.length && lineStarts[line + 1] <= offset) {
+      line++;
+    }
+    return line;
+  };
+  // End offset of a token whose raw text starts on `startLine` (raw excludes any `> ` prefixes).
+  const endOffsetFor = (startLine: number, raw: string): number => {
+    const lastLine = startLine + newlineCount(raw);
+    if (raw.endsWith('\n')) {
+      return lineStarts[lastLine] ?? source.length;
+    }
+    return (lineStarts[lastLine + 1] ?? source.length + 1) - 1;
+  };
+
+  // Start and end offset of every token in the source. Raw text is normally found verbatim; when
+  // the parser changed it (e.g. stripped indentation) the span is placed by counting lines.
   let cursor = 0;
   const spans = tokens.map((token) => {
-    const found = source.indexOf(token.raw, cursor);
-    if (found === -1) {
-      throw new Error('could not locate a Markdown token in the body');
+    let start = source.indexOf(token.raw, cursor);
+    let end: number;
+    if (start === -1) {
+      const trimmed = token.raw.trimEnd();
+      start = trimmed ? source.indexOf(trimmed, cursor) : -1;
+      end = start === -1 ? -1 : start + trimmed.length;
+    } else {
+      end = start + token.raw.length;
     }
-    const start = found;
-    const end = start + token.raw.length;
-    cursor = end;
+    if (start === -1) {
+      start = cursor;
+      end = Math.min(source.length, endOffsetFor(lineOf(cursor), token.raw));
+    }
+    cursor = Math.max(cursor, end);
     return { start, end };
   });
 
-  const ranges: TextRange[] = [];
-  let section: { depth: number; start: number; lastList: number } | null = null;
-
-  const closeSection = (): void => {
-    if (!section) {
-      return;
+  // End offset of the last list inside a token that is, or quotes, a list (-1 if none).
+  const lastListEnd = (token: Token, startLine: number): number => {
+    if (token.type === 'list') {
+      return endOffsetFor(startLine, token.raw);
     }
-    // Without a list only the heading itself is ignored.
-    const last = section.lastList >= 0 ? section.lastList : section.start;
-    ranges.push({ start: spans[section.start].start, end: spans[last].end });
-    section = null;
+    if (token.type === 'blockquote') {
+      let best = -1;
+      let relativeLine = 0;
+      for (const inner of (token as Tokens.Blockquote).tokens ?? []) {
+        if (containsList(inner)) {
+          best = lastListEnd(inner, startLine + relativeLine);
+        }
+        relativeLine += newlineCount(inner.raw);
+      }
+      return best;
+    }
+    return -1;
   };
 
-  tokens.forEach((token, index) => {
+  // What a heading or rule token reads as once HTML comments are removed: a heading, a rule (a
+  // `---` under a lone comment), or the token itself.
+  const reclassify = (token: Token, span: { start: number; end: number }): Token => {
+    let cleaned = '';
+    let pos = span.start;
+    for (const range of comments) {
+      if (range.end <= span.start || range.start >= span.end) {
+        continue;
+      }
+      cleaned += original.slice(pos, Math.max(pos, range.start));
+      pos = Math.min(span.end, range.end);
+    }
+    cleaned += original.slice(pos, span.end);
+    const first = lexer(cleaned).find((t) => t.type !== 'space');
+    return first && (first.type === 'heading' || first.type === 'hr') ? first : token;
+  };
+
+  const ranges: TextRange[] = [];
+  let section: { depth: number; start: number; end: number } | null = null;
+
+  const closeSection = (): void => {
+    if (section) {
+      ranges.push({ start: section.start, end: section.end });
+      section = null;
+    }
+  };
+
+  tokens.forEach((original, index) => {
+    const span = spans[index];
+    const token =
+      original.type === 'heading' || original.type === 'hr' ? reclassify(original, span) : original;
     if (token.type === 'heading') {
       const heading = token as Tokens.Heading;
       if (section && heading.depth <= section.depth) {
         closeSection();
       }
       if (!section && isIgnoredHeading(heading)) {
-        section = { depth: heading.depth, start: index, lastList: -1 };
+        section = { depth: heading.depth, start: span.start, end: span.end };
       }
     } else if (token.type === 'hr') {
       closeSection();
     } else if (section && containsList(token)) {
-      section.lastList = index;
+      section.end = token.type === 'list' ? span.end : lastListEnd(token, lineOf(span.start));
     }
   });
   closeSection();

@@ -334,3 +334,52 @@ describe('shared fixtures', () => {
     expect(result.ignoredTaskGIDs).toEqual(expected.ignored);
   });
 });
+
+describe('round 3 review repros', () => {
+  const result = getAsanaTaskGIDsAndIgnoredFromText;
+
+  it('recognises a heading that carries an HTML comment', () => {
+    const body = `## Before Merge <!-- required -->\n\n- [ ] QA ${link('2')}`;
+    expect(result(body)).toEqual({ taskGIDs: [], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('does not throw for a body ending in an empty checkbox', () => {
+    const body = `## Before Merge\n- [ ] QA ${link('2')}\n- [ ] `;
+    expect(result(body)).toEqual({ taskGIDs: [], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('does not throw for a body ending in a heading plus a space', () => {
+    const body = `## Before Merge\n- [ ] QA ${link('2')}\n\n## After Merge\n `;
+    expect(result(body)).toEqual({ taskGIDs: [], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('does not throw for an indented line directly above ---', () => {
+    const body = `Intro\n    indented\n---\n\n## Before Merge\n- [ ] QA ${link('2')}`;
+    expect(result(body)).toEqual({ taskGIDs: [], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('treats --- under a lone comment as a rule that ends a level-1 section', () => {
+    const body = `# Before Merge\n\n- [ ] QA ${link('2')}\n\nImplementation: ${link('5')}\n\n<!-- CURSOR_SUMMARY -->\n---\n\n> [!NOTE]\n> - bullet`;
+    expect(result(body)).toEqual({ taskGIDs: ['5'], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('does not pair a mid-line <!-- with a --> in a later block', () => {
+    const body = `## Before Merge\n- [ ] QA ${link('2')} use <!-- to hide\n\n## Author's Notes\n<!-- describe -->\n\n- Implements ${link('5')}`;
+    expect(result(body)).toEqual({ taskGIDs: ['5'], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('does not read a <!-- inside a fenced example nested in a list item as a comment', () => {
+    const body = `## Before Merge\n\n- step\n\n    \`\`\`html\n    <!-- example\n    \`\`\`\n\n- [ ] QA ${link('2')}\n\n${link('5')}\n`;
+    expect(result(body)).toEqual({ taskGIDs: ['5'], ignoredTaskGIDs: ['2'] });
+  });
+
+  it('reads the two cells of a compact table row as separate URLs', () => {
+    const body = `| a | b |\n|---|---|\n|${link('1')}|${link('2')}|\n\n## Before Merge\n\n- [ ] QA ${link('2')}\n`;
+    expect(result(body)).toEqual({ taskGIDs: ['1', '2'], ignoredTaskGIDs: [] });
+  });
+
+  it('ends the range at a blockquoted list, not at the end of the quote', () => {
+    const body = `## Before Merge\n\n> - QA ${link('3')}\n>\n> Implements ${link('4')}\n`;
+    expect(result(body)).toEqual({ taskGIDs: ['4'], ignoredTaskGIDs: ['3'] });
+  });
+});

@@ -40,7 +40,7 @@ function sortedUnique(gids: string[]): string[] {
   return Array.from(new Set(gids)).sort((a, b) => a.localeCompare(b));
 }
 
-const ASANA_URL_RE = /https:\/\/app\.asana\.com[^\s)<>\]"']*/g;
+const ASANA_URL_RE = /https:\/\/app\.asana\.com[^\s)<>\]"'|]*/g;
 
 // Every task ID that has a link in the text, counting every URL (not just the first on a line).
 function allTaskGIDs(text: string): Set<string> {
