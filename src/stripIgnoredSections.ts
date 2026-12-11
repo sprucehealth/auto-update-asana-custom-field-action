@@ -38,6 +38,7 @@ function isIgnoredHeading(heading: Tokens.Heading): boolean {
  * The body is parsed as CommonMark (via marked's lexer). A section starts at a heading (ATX or
  * Setext, any level) whose visible text matches, case-insensitively and ignoring a trailing colon.
  * It ends at the next heading of any level or a horizontal rule; that token is kept.
+ * Within the section only list tokens are removed; paragraphs and other content are kept.
  * Headings inside HTML comments, code and list items are never treated as section boundaries.
  */
 export function stripIgnoredSections(text: string): string {
@@ -50,7 +51,10 @@ export function stripIgnoredSections(text: string): string {
     } else if (token.type === 'hr') {
       inIgnoredSection = false;
     }
-    if (!inIgnoredSection) {
+    // Inside an ignored section only list items (checklists, with their continuation lines and
+    // nested lists) are dropped; a plain paragraph such as a bare implementation-task link stays.
+    const dropped = inIgnoredSection && (token.type === 'list' || token.type === 'heading');
+    if (!dropped) {
       kept.push(token.raw);
     }
   }
