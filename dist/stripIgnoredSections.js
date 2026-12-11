@@ -1,88 +1,58 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.stripIgnoredSections = void 0;
+const marked_1 = require("marked");
 // Sections of a PR body whose Asana links must not be treated as the implementation task
 // (for example QA and Design QA tasks linked under "Before Merge").
 const IGNORED_HEADING_TITLES = new Set(['before merge', 'after merge', 'reviewer notes']);
-const HEADING_RE = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
-const RULE_RE = /^ {0,3}-{3,}[ \t]*$/;
-function isIgnoredHeading(line) {
-    const match = line.match(HEADING_RE);
-    if (!match) {
-        return false;
+// The text a reader sees for a heading, e.g. `[Reviewer Notes](url)` -> `Reviewer Notes`.
+function visibleText(tokens, fallback) {
+    if (!tokens) {
+        return fallback;
     }
-    const title = match[1].trim().replace(/:$/, '').trim().toLowerCase();
-    return IGNORED_HEADING_TITLES.has(title);
+    return tokens
+        .map((token) => {
+        const inner = token.tokens;
+        if (inner) {
+            return visibleText(inner, '');
+        }
+        if (token.type === 'html') {
+            return '';
+        }
+        return 'text' in token ? String(token.text) : '';
+    })
+        .join('');
 }
-// Returns true if the line is still inside an HTML comment after it.
-function endsInsideHtmlComment(line, startsInside) {
-    let inside = startsInside;
-    let index = 0;
-    while (index < line.length) {
-        if (inside) {
-            const close = line.indexOf('-->', index);
-            if (close === -1) {
-                return true;
-            }
-            inside = false;
-            index = close + 3;
-        }
-        else {
-            const open = line.indexOf('<!--', index);
-            if (open === -1) {
-                return false;
-            }
-            inside = true;
-            index = open + 4;
-        }
-    }
-    return inside;
+function isIgnoredHeading(heading) {
+    const title = visibleText(heading.tokens, heading.text)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/:$/, '')
+        .trim()
+        .toLowerCase();
+    return IGNORED_HEADING_TITLES.has(title);
 }
 /**
  * Removes the `Before Merge`, `After Merge` and `Reviewer Notes` sections from a PR body.
- * A section starts at a heading (any level, case-insensitive, optional trailing colon) and ends
- * at the next heading of any level or a `---` horizontal rule (the terminating line is kept).
- * Headings and rules inside HTML comments or fenced code blocks are not recognised.
+ * The body is parsed as CommonMark (via marked's lexer). A section starts at a heading (ATX or
+ * Setext, any level) whose visible text matches, case-insensitively and ignoring a trailing colon.
+ * It ends at the next heading of any level or a horizontal rule; that token is kept.
+ * Headings inside HTML comments, code and list items are never treated as section boundaries.
  */
 function stripIgnoredSections(text) {
-    const output = [];
     let inIgnoredSection = false;
-    let inComment = false;
-    let fence = null;
-    for (const line of text.split(/\r?\n/)) {
-        const startsInComment = inComment;
-        const structural = !startsInComment && fence === null;
-        if (structural) {
-            if (inIgnoredSection && (HEADING_RE.test(line) || RULE_RE.test(line))) {
-                inIgnoredSection = false;
-            }
-            if (!inIgnoredSection && isIgnoredHeading(line)) {
-                inIgnoredSection = true;
-            }
+    const kept = [];
+    for (const token of (0, marked_1.lexer)(text)) {
+        if (token.type === 'heading') {
+            inIgnoredSection = isIgnoredHeading(token);
         }
-        // Update comment/fence state for the next line.
-        if (!startsInComment) {
-            const fenceMatch = line.match(FENCE_RE);
-            if (fence === null) {
-                if (fenceMatch) {
-                    fence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
-                }
-            }
-            else if (fenceMatch &&
-                fenceMatch[1][0] === fence.char &&
-                fenceMatch[1].length >= fence.length &&
-                line.slice(line.indexOf(fenceMatch[1]) + fenceMatch[1].length).trim() === '') {
-                fence = null;
-            }
-        }
-        if (fence === null) {
-            inComment = endsInsideHtmlComment(line, startsInComment);
+        else if (token.type === 'hr') {
+            inIgnoredSection = false;
         }
         if (!inIgnoredSection) {
-            output.push(line);
+            kept.push(token.raw);
         }
     }
-    return output.join('\n');
+    return kept.join('');
 }
 exports.stripIgnoredSections = stripIgnoredSections;

@@ -10,7 +10,7 @@
     "format-check": "prettier --check '**/*.ts'",
     "lint": "eslint --config eslint.config.mjs src/**/*.ts",
     "package": "ncc build src/main.ts --license licenses.txt --minify",
-    "all": "npm run build && npm run format && npm run lint && npm run package",
+    "all": "npm run build && npm run format && npm run lint && npm test && npm run package",
     "test": "jest"
   },
   "keywords": [
@@ -25,7 +25,8 @@
     "@actions/github": "^5.1.1",
     "@octokit/rest": "^21.0.2",
     "@types/github": "^7.1.0",
-    "asana": "^1.0.5"
+    "asana": "^1.0.5",
+    "marked": "^12.0.2"
   },
   "devDependencies": {
     "@types/asana": "^0.18.16",

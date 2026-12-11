@@ -32,8 +32,8 @@ describe('stripIgnoredSections', () => {
   });
 
   it('ends a section at a horizontal rule and keeps what follows', () => {
-    const body = `## Before Merge\n${link('1')}\n---\nafter ${link('2')}`;
-    expect(stripIgnoredSections(body)).toBe(`---\nafter ${link('2')}`);
+    const body = `## Before Merge\n\n- [ ] ${link('1')}\n\n---\n\nafter ${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`---\n\nafter ${link('2')}`);
   });
 
   it('ignores headings and rules inside fenced code and HTML comments', () => {
@@ -58,6 +58,48 @@ describe('stripIgnoredSections', () => {
     expect(stripIgnoredSections(body)).toBe(body);
   });
 
+  it('starts a section at a Setext heading', () => {
+    const body = `Before Merge\n============\n\n${link('1')}\n\n## Other\n\n${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`## Other\n\n${link('2')}`);
+  });
+
+  it('ends a section at a Setext heading', () => {
+    const body = `## Before Merge\n\n${link('1')}\n\nOther\n-----\n\n${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`Other\n-----\n\n${link('2')}`);
+  });
+
+  it('does not open a comment for <!-- inside inline code', () => {
+    const body = `## Before Merge\n\nuse \`<!--\` here ${link('1')}\n\n## Other\n\n${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`## Other\n\n${link('2')}`);
+  });
+
+  it('does not open a fence for inline triple backticks', () => {
+    const body = `## Before Merge\n\n\`\`\`x\`\`\` ${link('1')}\n\n## Other\n\n${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`## Other\n\n${link('2')}`);
+  });
+
+  it('ignores a heading inside a fence in a list item', () => {
+    const body = [
+      '## Before Merge',
+      '',
+      '- step',
+      '  ```',
+      '  ## Example',
+      '  ```',
+      `- ${link('1')}`,
+      '',
+      '## Other',
+      '',
+      link('2'),
+    ].join('\n');
+    expect(stripIgnoredSections(body)).toBe(`## Other\n\n${link('2')}`);
+  });
+
+  it('matches the visible text of a linked heading and drops the heading line', () => {
+    const body = `## [Reviewer Notes](https://example.com)\n\n${link('1')}\n\n## Other\n\n${link('2')}`;
+    expect(stripIgnoredSections(body)).toBe(`## Other\n\n${link('2')}`);
+  });
+
   it('handles CRLF line endings and multiple sections', () => {
     const body = `## Author's Notes\r\n${link('1')}\r\n## Before Merge\r\n${link('2')}\r\n## After Merge\r\n${link('3')}\r\n## Other\r\n${link('4')}`;
     expect(stripIgnoredSections(body)).toBe(
@@ -78,6 +120,7 @@ describe('getAsanaTaskGIDsFromText', () => {
       '',
       '## Reviewer Notes',
       link('400'),
+      '',
       '---',
       `bare ${link('500')}`,
     ].join('\n');
