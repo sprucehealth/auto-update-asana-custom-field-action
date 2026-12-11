@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
   getAsanaTaskGIDsAndIgnoredFromText,
   getAsanaTaskGIDsFromText,
@@ -223,5 +225,102 @@ describe('getAsanaTaskGIDsFromText', () => {
 
   it('still finds links in a body with no sections', () => {
     expect(ids(`${taskLink('7')}\n${taskLink('7')}`)).toEqual(['7']);
+  });
+});
+
+describe('tab-indented lines', () => {
+  const tabFence = (count: number): string[] => [
+    '```',
+    ...Array.from({ length: count }, () => '\tindented'),
+    '```',
+  ];
+
+  it('keeps ranges correct after a fenced snippet with one tab-indented line', () => {
+    const body = [
+      "## Author's Notes",
+      '',
+      ...tabFence(1),
+      '',
+      '## Before Merge',
+      '',
+      `- [ ] QA ${link('200')}`,
+      '',
+      link('300'),
+    ].join('\n');
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: ['300'],
+      ignoredTaskGIDs: ['200'],
+    });
+  });
+
+  it('does not invert the result after many tab-indented lines', () => {
+    const body = [
+      ...tabFence(6),
+      '',
+      '## Before Merge',
+      `- [ ] QA ${link('200')}`,
+      '',
+      `Asana: ${link('300')}`,
+    ].join('\n');
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: ['300'],
+      ignoredTaskGIDs: ['200'],
+    });
+  });
+
+  it('keeps a bare link after a tab-nested checkbox', () => {
+    const body = `## Before Merge\n\n- [ ] parent\n\t- [ ] QA ${link('200')}\n\n${link('300')}\n`;
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: ['300'],
+      ignoredTaskGIDs: ['200'],
+    });
+  });
+});
+
+describe('HTML comments', () => {
+  it('does not let a heading inside a comment right after a list item end the section', () => {
+    const body = `## Before Merge\n- [ ] QA ${link('2')}\n<!--\n## Hidden\n-->\n- [ ] Design QA ${link('3')}\n`;
+    expect(ids(body)).toEqual([]);
+  });
+
+  it('does not open a comment for <!-- inside an inline code span', () => {
+    const body = `## Before Merge\n- [ ] use \`<!--\` QA ${link('2')}\n\n${link('3')}\n<!-- x -->\n`;
+    expect(ids(body)).toEqual(['3']);
+  });
+});
+
+describe('level-1 Before Merge (recorded decision)', () => {
+  it('ignores lists in later ## sections until a heading of the same or higher level', () => {
+    const body = `# Before Merge\n\n- [ ] step\n\n## Author's Notes\n\n- Implements ${link('100')}\n`;
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: [],
+      ignoredTaskGIDs: ['100'],
+    });
+  });
+});
+
+describe('shared fixtures', () => {
+  interface Fixture {
+    name: string;
+    body: string;
+    ids: string[];
+    ignored: string[];
+  }
+  const fixtures: Fixture[] = JSON.parse(
+    readFileSync(join(__dirname, 'asana-sections.fixtures.json'), 'utf8')
+  );
+  // This action reads at most one task ID per line (existing behavior, unchanged from main),
+  // so for two links on one line the second is not seen.
+  const actionSpecific: Record<string, { ids: string[]; ignored: string[] }> = {
+    'no sections keeps everything': { ids: ['8'], ignored: [] },
+    // The second link on the checkbox line is never a candidate, so it is not reported either.
+    'an ID present both inside and outside is kept': { ids: ['1'], ignored: [] },
+  };
+
+  it.each(fixtures.map((f) => [f.name, f] as const))('%s', (_name, fixture) => {
+    const expected = actionSpecific[fixture.name] ?? fixture;
+    const result = getAsanaTaskGIDsAndIgnoredFromText(fixture.body);
+    expect(result.taskGIDs).toEqual(expected.ids);
+    expect(result.ignoredTaskGIDs).toEqual(expected.ignored);
   });
 });

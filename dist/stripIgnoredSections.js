@@ -43,13 +43,96 @@ function containsList(token) {
     return false;
 }
 /**
- * Line endings as the Markdown parser sees them. Ranges from `findIgnoredRanges` index into
- * this normalized text.
+ * The text exactly as the Markdown parser sees it: normalized line endings, and leading tabs
+ * expanded to four spaces (marked does this before tokenizing, so token text would otherwise not
+ * occur in the source). Ranges from `findIgnoredRanges` index into this string.
  */
 function normalizeNewlines(text) {
-    return text.replace(/\r\n?/g, '\n');
+    return text
+        .replace(/\r\n?/g, '\n')
+        .replace(/^( *)(\t+)/gm, (_, spaces, tabs) => spaces + '    '.repeat(tabs.length));
 }
 exports.normalizeNewlines = normalizeNewlines;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+// Replaces every character except newlines, so offsets and line structure stay the same.
+function blank(text) {
+    return text.replace(/[^\n]/g, ' ');
+}
+// Index ranges of inline code spans on one line, e.g. `<!--`.
+function codeSpanRanges(line) {
+    return [...line.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [
+        m.index,
+        m.index + m[0].length,
+    ]);
+}
+/**
+ * Blanks HTML comments (outside fenced code) with spaces of the same length, so the parser never
+ * sees a heading or list inside one. A `<!--` inside an inline code span does not open a comment,
+ * and a comment that is never closed runs to the end only when `<!--` starts its line.
+ */
+function blankHtmlComments(source) {
+    const lines = source.split('\n');
+    const lineStarts = [];
+    let offset = 0;
+    for (const line of lines) {
+        lineStarts.push(offset);
+        offset += line.length + 1;
+    }
+    let result = source;
+    let fence = null;
+    let lineIndex = 0;
+    let col = 0;
+    while (lineIndex < lines.length) {
+        const line = lines[lineIndex];
+        if (col === 0) {
+            if (fence) {
+                const close = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+                if (close && close[1][0] === fence.char && close[1].length >= fence.length) {
+                    fence = null;
+                }
+                lineIndex++;
+                continue;
+            }
+            const open = line.match(FENCE_OPEN);
+            if (open && !(open[1][0] === '`' && line.slice(open[0].length).includes('`'))) {
+                fence = { char: open[1][0], length: open[1].length };
+                lineIndex++;
+                continue;
+            }
+        }
+        const spans = codeSpanRanges(line);
+        let opener = line.indexOf('<!--', col);
+        while (opener !== -1 && spans.some(([from, to]) => opener >= from && opener < to)) {
+            opener = line.indexOf('<!--', opener + 4);
+        }
+        if (opener === -1) {
+            lineIndex++;
+            col = 0;
+            continue;
+        }
+        const absOpener = lineStarts[lineIndex] + opener;
+        const closeAt = source.indexOf('-->', absOpener + 4);
+        if (closeAt === -1) {
+            if (line.slice(0, opener).trim() === '') {
+                result = result.slice(0, absOpener) + blank(result.slice(absOpener));
+                break;
+            }
+            col = opener + 4;
+            continue;
+        }
+        const absEnd = closeAt + 3;
+        result =
+            result.slice(0, absOpener) + blank(result.slice(absOpener, absEnd)) + result.slice(absEnd);
+        // Continue scanning right after the comment.
+        let next = lineIndex;
+        while (next + 1 < lines.length && lineStarts[next + 1] <= absEnd) {
+            next++;
+        }
+        lineIndex = next;
+        col = absEnd - lineStarts[next];
+    }
+    return result;
+}
 /**
  * Returns the character ranges (in `normalizeNewlines(text)`) whose Asana links must be ignored:
  * for each `Before Merge`, `After Merge` or `Reviewer Notes` section, everything from its heading
@@ -66,13 +149,16 @@ exports.normalizeNewlines = normalizeNewlines;
  * lexer emits no token for (link reference definitions). The body itself is never rebuilt.
  */
 function findIgnoredRanges(text) {
-    const source = normalizeNewlines(text);
+    const source = blankHtmlComments(normalizeNewlines(text));
     const tokens = (0, marked_1.lexer)(source);
     // Start and end offset of every token in the source.
     let cursor = 0;
     const spans = tokens.map((token) => {
         const found = source.indexOf(token.raw, cursor);
-        const start = found === -1 ? cursor : found;
+        if (found === -1) {
+            throw new Error('could not locate a Markdown token in the body');
+        }
+        const start = found;
         const end = start + token.raw.length;
         cursor = end;
         return { start, end };

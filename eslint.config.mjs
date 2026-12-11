@@ -25,7 +25,7 @@ export default [
   {
     files: ['**/*.test.ts'],
     languageOptions: {
-      globals: { describe: 'readonly', it: 'readonly', expect: 'readonly' },
+      globals: { describe: 'readonly', it: 'readonly', expect: 'readonly', __dirname: 'readonly' },
     },
   },
   prettierConfig,
