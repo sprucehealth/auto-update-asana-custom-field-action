@@ -10,7 +10,8 @@
     "format-check": "prettier --check '**/*.ts'",
     "lint": "eslint --config eslint.config.mjs src/**/*.ts",
     "package": "ncc build src/main.ts --license licenses.txt --minify",
-    "all": "npm run build && npm run format && npm run lint && npm run package"
+    "all": "npm run build && npm run format && npm run lint && npm run package",
+    "test": "jest"
   },
   "keywords": [
     "actions",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@types/asana": "^0.18.16",
+    "@types/jest": "^27.5.2",
     "@types/node": "^22.5.4",
     "@typescript-eslint/eslint-plugin": "^8.5.0",
     "@typescript-eslint/parser": "^8.5.0",

@@ -1,6 +1,8 @@
+import { stripIgnoredSections } from './stripIgnoredSections';
+
 // getAsanaTaskGIDsFromText function copied from /diffy-mcdiffface/functions/updatePRBodyWithAsanaTaskURLs.ts
 export function getAsanaTaskGIDsFromText(text: string): string[] {
-  const asanaTaskGIDsInBodySorted = text
+  const asanaTaskGIDsInBodySorted = stripIgnoredSections(text)
     .split('\r\n')
     .flatMap((line) => line.split('\n'))
     .flatMap((line) => {
