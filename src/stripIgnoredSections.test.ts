@@ -2,7 +2,7 @@ import {
   getAsanaTaskGIDsAndIgnoredFromText,
   getAsanaTaskGIDsFromText,
 } from './getAsanaTaskGIDsFromText';
-import { findIgnoredText } from './stripIgnoredSections';
+import { findIgnoredRanges } from './stripIgnoredSections';
 
 const link = (gid: string): string => `https://app.asana.com/0/1200/${gid}`;
 const taskLink = (gid: string): string => `https://app.asana.com/1/2/project/3/task/${gid}`;
@@ -11,7 +11,7 @@ const ids = getAsanaTaskGIDsFromText;
 describe('section headings', () => {
   it('leaves bodies without ignored sections alone', () => {
     const body = `## Author's Notes\n${link('111')}\n\nbare ${link('222')}`;
-    expect(findIgnoredText(body)).toBe('');
+    expect(findIgnoredRanges(body)).toEqual([]);
     expect(ids(body)).toEqual(['111', '222']);
   });
 
@@ -167,6 +167,23 @@ describe('what is ignored', () => {
   it('handles CRLF line endings and multiple sections', () => {
     const body = `## Author's Notes\r\n\r\n${link('1')}\r\n\r\n## Before Merge\r\n\r\n- ${link('2')}\r\n\r\n## After Merge\r\n\r\n- ${link('3')}\r\n\r\n## Other\r\n\r\n${link('4')}`;
     expect(ids(body)).toEqual(['1', '4']);
+  });
+});
+
+describe('review round 2', () => {
+  it('ignores a reference definition placed between checkboxes', () => {
+    const body = `## Before Merge\n\n- [ ] Run [QA][qa]\n\n[qa]: ${taskLink('200')}\n\n- [ ] Sign off\n\n${link('300')}\n`;
+    expect(ids(body)).toEqual(['300']);
+  });
+
+  it('keeps an implementation ID when two URLs share a line and one repeats in a checkbox', () => {
+    const body = `Implements ${link('100')} and ${link('101')}\n\n## Before Merge\n\n- [ ] ${link('101')}\n`;
+    expect(ids(body)).toEqual(['100', '101']);
+  });
+
+  it('treats a list inside a blockquote as the last list', () => {
+    const body = `## Before Merge\n\n- [ ] one\n\n> - [ ] Design QA ${link('200')}\n\n${link('300')}\n`;
+    expect(ids(body)).toEqual(['300']);
   });
 });
 

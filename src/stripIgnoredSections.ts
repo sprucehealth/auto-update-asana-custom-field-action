@@ -33,36 +33,69 @@ function isIgnoredHeading(heading: Tokens.Heading): boolean {
   return IGNORED_HEADING_TITLES.has(title);
 }
 
+// True for a list, or a blockquote that contains a list at any depth.
+function containsList(token: Token): boolean {
+  if (token.type === 'list') {
+    return true;
+  }
+  if (token.type === 'blockquote') {
+    return ((token as Tokens.Blockquote).tokens ?? []).some(containsList);
+  }
+  return false;
+}
+
+export interface TextRange {
+  start: number;
+  end: number;
+}
+
 /**
- * Returns the parts of a PR body whose Asana links must be ignored: for each `Before Merge`,
- * `After Merge` or `Reviewer Notes` section, everything from its heading through the end of the
- * last list in the section (so paragraphs, tables and sub-headings between checkboxes are
- * included). Content after the last list, such as a bare implementation-task link, is not.
+ * Line endings as the Markdown parser sees them. Ranges from `findIgnoredRanges` index into
+ * this normalized text.
+ */
+export function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+/**
+ * Returns the character ranges (in `normalizeNewlines(text)`) whose Asana links must be ignored:
+ * for each `Before Merge`, `After Merge` or `Reviewer Notes` section, everything from its heading
+ * through the end of the last list in the section (a list inside a blockquote counts). That
+ * includes paragraphs, tables, sub-headings and link reference definitions between checkboxes.
+ * Content after the last list, such as a bare implementation-task link, is not included.
  *
  * The body is parsed as CommonMark (via marked's lexer). A heading matches on its visible text,
  * case-insensitively, ignoring a trailing colon; ATX and Setext headings both count. A section
  * ends at the next heading of the same or a higher level, or a horizontal rule. Headings inside
  * HTML comments, code and list items are never section boundaries.
  *
- * The result is only meant for finding which links to ignore; the body itself is never rebuilt.
+ * Offsets come from locating each token's raw text in the source, which also covers text the
+ * lexer emits no token for (link reference definitions). The body itself is never rebuilt.
  */
-export function findIgnoredText(text: string): string {
-  const ignored: string[] = [];
+export function findIgnoredRanges(text: string): TextRange[] {
+  const source = normalizeNewlines(text);
+  const tokens = lexer(source);
+
+  // Start and end offset of every token in the source.
+  let cursor = 0;
+  const spans = tokens.map((token) => {
+    const found = source.indexOf(token.raw, cursor);
+    const start = found === -1 ? cursor : found;
+    const end = start + token.raw.length;
+    cursor = end;
+    return { start, end };
+  });
+
+  const ranges: TextRange[] = [];
   let section: { depth: number; start: number; lastList: number } | null = null;
-  const tokens = lexer(text);
 
   const closeSection = (): void => {
     if (!section) {
       return;
     }
     // Without a list only the heading itself is ignored.
-    const end = section.lastList >= 0 ? section.lastList : section.start;
-    ignored.push(
-      tokens
-        .slice(section.start, end + 1)
-        .map((token) => token.raw)
-        .join('')
-    );
+    const last = section.lastList >= 0 ? section.lastList : section.start;
+    ranges.push({ start: spans[section.start].start, end: spans[last].end });
     section = null;
   };
 
@@ -77,11 +110,11 @@ export function findIgnoredText(text: string): string {
       }
     } else if (token.type === 'hr') {
       closeSection();
-    } else if (token.type === 'list' && section) {
+    } else if (section && containsList(token)) {
       section.lastList = index;
     }
   });
   closeSection();
 
-  return ignored.join('\n');
+  return ranges;
 }

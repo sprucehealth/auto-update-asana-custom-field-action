@@ -57,26 +57,46 @@ function extractTaskGIDs(text) {
 function sortedUnique(gids) {
     return Array.from(new Set(gids)).sort((a, b) => a.localeCompare(b));
 }
+const ASANA_URL_RE = /https:\/\/app\.asana\.com[^\s)<>\]"']*/g;
+// Every task ID that has a link in the text, counting every URL (not just the first on a line).
+function allTaskGIDs(text) {
+    const found = new Set(extractTaskGIDs(text));
+    for (const [url] of text.matchAll(ASANA_URL_RE)) {
+        extractTaskGIDs(url).forEach((gid) => found.add(gid));
+    }
+    return found;
+}
+function removeRanges(text, ranges) {
+    let result = '';
+    let cursor = 0;
+    for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+        result += text.slice(cursor, range.start) + '\n';
+        cursor = Math.max(cursor, range.end);
+    }
+    return result + text.slice(cursor);
+}
 /**
- * Task IDs mentioned in a PR body (or commit message), minus IDs that occur only under the
- * `Before Merge`, `After Merge` and `Reviewer Notes` sections (QA and similar tasks). IDs are
- * always read from the original text; the ignored part is only used to subtract. If the body
- * can't be parsed, nothing is ignored.
+ * Task IDs mentioned in a PR body (or commit message), minus IDs that are linked only under the
+ * `Before Merge`, `After Merge` and `Reviewer Notes` sections (QA and similar tasks). The
+ * candidates are the IDs the action has always found in the original text; an ID is ignored only
+ * if no link to it exists outside the ignored ranges. If the body can't be parsed, nothing is
+ * ignored.
  */
 function getAsanaTaskGIDsAndIgnoredFromText(text) {
-    const all = extractTaskGIDs(text);
-    let ignoredOccurrences = [];
+    const candidates = sortedUnique(extractTaskGIDs(text));
+    let ignoredTaskGIDs = [];
     try {
-        ignoredOccurrences = extractTaskGIDs((0, stripIgnoredSections_1.findIgnoredText)(text));
+        const ranges = (0, stripIgnoredSections_1.findIgnoredRanges)(text);
+        if (ranges.length > 0) {
+            const outside = allTaskGIDs(removeRanges((0, stripIgnoredSections_1.normalizeNewlines)(text), ranges));
+            ignoredTaskGIDs = candidates.filter((gid) => !outside.has(gid));
+        }
     }
     catch (error) {
         core.warning(`Could not parse the body to find ignored sections, using all Asana links: ${error instanceof Error ? error.message : String(error)}`);
     }
-    // An ID is ignored only if every occurrence of it is inside an ignored section.
-    const countIn = (list, gid) => list.filter((g) => g === gid).length;
-    const ignoredTaskGIDs = sortedUnique(ignoredOccurrences).filter((gid) => countIn(ignoredOccurrences, gid) >= countIn(all, gid));
     return {
-        taskGIDs: sortedUnique(all).filter((gid) => !ignoredTaskGIDs.includes(gid)),
+        taskGIDs: candidates.filter((gid) => !ignoredTaskGIDs.includes(gid)),
         ignoredTaskGIDs,
     };
 }
