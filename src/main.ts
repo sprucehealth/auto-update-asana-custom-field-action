@@ -2,7 +2,7 @@ import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { Octokit } from '@octokit/rest';
 import * as asana from 'asana';
-import { getAsanaTaskGIDsFromText } from './getAsanaTaskGIDsFromText';
+import { getAsanaTaskGIDsAndIgnoredFromText } from './getAsanaTaskGIDsFromText';
 
 const githubToken: string = core.getInput('githubToken', { required: false });
 if (!githubToken) {
@@ -106,7 +106,12 @@ export async function run(): Promise<void> {
       .filter(Boolean);
     const labelToApplyToPRWhenApproved: string = core.getInput('labelToApplyToPRWhenApproved');
 
-    const taskIDs = getAsanaTaskGIDsFromText(body);
+    const { taskGIDs: taskIDs, ignoredTaskGIDs } = getAsanaTaskGIDsAndIgnoredFromText(body);
+    if (ignoredTaskGIDs.length > 0) {
+      core.info(
+        `🙈 Ignoring ${ignoredTaskGIDs.length} Asana link(s) under Before Merge/After Merge/Reviewer Notes: ${ignoredTaskGIDs.join(', ')}`
+      );
+    }
     for (const taskID of taskIDs) {
       core.info(`🎬 Attempting to update mentioned task ${taskID}`);
 

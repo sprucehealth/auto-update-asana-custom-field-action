@@ -1,10 +1,34 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || function (mod) {
+    if (mod && mod.__esModule) return mod;
+    var result = {};
+    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+    __setModuleDefault(result, mod);
+    return result;
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getAsanaTaskGIDsFromText = void 0;
+exports.getAsanaTaskGIDsFromText = exports.getAsanaTaskGIDsAndIgnoredFromText = void 0;
+const core = __importStar(require("@actions/core"));
 const stripIgnoredSections_1 = require("./stripIgnoredSections");
-// getAsanaTaskGIDsFromText function copied from /diffy-mcdiffface/functions/updatePRBodyWithAsanaTaskURLs.ts
-function getAsanaTaskGIDsFromText(text) {
-    const asanaTaskGIDsInBodySorted = (0, stripIgnoredSections_1.stripIgnoredSections)(text)
+// Task IDs found in the text, one entry per matching line (not de-duplicated).
+function extractTaskGIDs(text) {
+    return text
         .split('\r\n')
         .flatMap((line) => line.split('\n'))
         .flatMap((line) => {
@@ -28,9 +52,36 @@ function getAsanaTaskGIDsFromText(text) {
         }
         const { taskGID } = match.groups;
         return taskGID;
-    })
-        .sort((a, b) => a.localeCompare(b));
-    const allUniqueAsanaGIDsSorted = Array.from(new Set([...asanaTaskGIDsInBodySorted])).sort((a, b) => a.localeCompare(b));
-    return allUniqueAsanaGIDsSorted;
+    });
+}
+function sortedUnique(gids) {
+    return Array.from(new Set(gids)).sort((a, b) => a.localeCompare(b));
+}
+/**
+ * Task IDs mentioned in a PR body (or commit message), minus IDs that occur only under the
+ * `Before Merge`, `After Merge` and `Reviewer Notes` sections (QA and similar tasks). IDs are
+ * always read from the original text; the ignored part is only used to subtract. If the body
+ * can't be parsed, nothing is ignored.
+ */
+function getAsanaTaskGIDsAndIgnoredFromText(text) {
+    const all = extractTaskGIDs(text);
+    let ignoredOccurrences = [];
+    try {
+        ignoredOccurrences = extractTaskGIDs((0, stripIgnoredSections_1.findIgnoredText)(text));
+    }
+    catch (error) {
+        core.warning(`Could not parse the body to find ignored sections, using all Asana links: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    // An ID is ignored only if every occurrence of it is inside an ignored section.
+    const countIn = (list, gid) => list.filter((g) => g === gid).length;
+    const ignoredTaskGIDs = sortedUnique(ignoredOccurrences).filter((gid) => countIn(ignoredOccurrences, gid) >= countIn(all, gid));
+    return {
+        taskGIDs: sortedUnique(all).filter((gid) => !ignoredTaskGIDs.includes(gid)),
+        ignoredTaskGIDs,
+    };
+}
+exports.getAsanaTaskGIDsAndIgnoredFromText = getAsanaTaskGIDsAndIgnoredFromText;
+function getAsanaTaskGIDsFromText(text) {
+    return getAsanaTaskGIDsAndIgnoredFromText(text).taskGIDs;
 }
 exports.getAsanaTaskGIDsFromText = getAsanaTaskGIDsFromText;

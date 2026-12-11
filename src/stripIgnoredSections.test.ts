@@ -1,21 +1,18 @@
-import { getAsanaTaskGIDsFromText } from './getAsanaTaskGIDsFromText';
-import { stripIgnoredSections } from './stripIgnoredSections';
+import {
+  getAsanaTaskGIDsAndIgnoredFromText,
+  getAsanaTaskGIDsFromText,
+} from './getAsanaTaskGIDsFromText';
+import { findIgnoredText } from './stripIgnoredSections';
 
 const link = (gid: string): string => `https://app.asana.com/0/1200/${gid}`;
 const taskLink = (gid: string): string => `https://app.asana.com/1/2/project/3/task/${gid}`;
+const ids = getAsanaTaskGIDsFromText;
 
-// Task IDs that survive stripping, in the order they appear.
-const gidsAfter = (body: string): string[] => getAsanaTaskGIDsFromText(stripIgnoredSections(body));
-
-describe('stripIgnoredSections', () => {
-  it('leaves bodies without ignored sections unchanged', () => {
+describe('section headings', () => {
+  it('leaves bodies without ignored sections alone', () => {
     const body = `## Author's Notes\n${link('111')}\n\nbare ${link('222')}`;
-    expect(stripIgnoredSections(body)).toBe(body);
-  });
-
-  it('drops list items in a section up to the next heading of any level', () => {
-    const body = `## Before Merge\n\n- [ ] ${link('1')}\n\n### Details\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
+    expect(findIgnoredText(body)).toBe('');
+    expect(ids(body)).toEqual(['111', '222']);
   });
 
   it.each([
@@ -25,25 +22,29 @@ describe('stripIgnoredSections', () => {
     '## Before Merge:',
     '## after merge  ',
     '## Reviewer Notes ##',
+    '## [Reviewer Notes](https://example.com)',
   ])('recognises heading %s', (heading) => {
-    expect(gidsAfter(`${heading}\n\n- ${link('1')}\n`)).toEqual([]);
+    expect(ids(`${heading}\n\n- ${link('1')}\n`)).toEqual([]);
   });
 
   it('does not treat similar headings as ignored', () => {
-    const body = `## Before Merge Checklist\n\n- ${link('1')}\n\n## Notes\n\n- ${link('2')}`;
-    expect(stripIgnoredSections(body)).toBe(body);
+    expect(ids(`## Before Merge Checklist\n\n- ${link('1')}\n`)).toEqual(['1']);
   });
 
-  it('keeps a bare link after the checklist with no heading between', () => {
-    const body = `## Before Merge\n\n- [ ] Validate ${link('1')}\n- [ ] Design QA ${link('2')}\n\n${link('3')}\n`;
-    expect(gidsAfter(body)).toEqual(['3']);
+  it('starts a section at a Setext heading', () => {
+    expect(ids(`Before Merge\n============\n\n- ${link('1')}\n\n## Other\n\n${link('2')}`)).toEqual(
+      ['2']
+    );
   });
 
-  it('drops a link inside a list item', () => {
-    expect(gidsAfter(`## Before Merge\n\n- [ ] ${link('1')}\n`)).toEqual([]);
+  it('does not start a section from a heading inside a comment, fence or inline code', () => {
+    const body = `<!--\n## Before Merge\n-->\n\n- ${link('1')}\n\n\`\`\`\n## After Merge\n\`\`\`\n\n- ${link('2')}\n\n\`<!--\` ${link('3')}`;
+    expect(ids(body)).toEqual(['1', '2', '3']);
   });
+});
 
-  it('drops links in nested lists and continuation lines', () => {
+describe('what is ignored', () => {
+  it('drops links in checklist items, nested lists and continuation lines', () => {
     const body = [
       '## Before Merge',
       '',
@@ -53,25 +54,78 @@ describe('stripIgnoredSections', () => {
       '- [ ] wrapped item',
       `  continues here ${link('3')}`,
     ].join('\n');
-    expect(gidsAfter(body)).toEqual([]);
+    expect(ids(body)).toEqual([]);
   });
 
-  it('ends a section at a horizontal rule and keeps what follows', () => {
-    const body = `## Before Merge\n\n- [ ] ${link('1')}\n\n---\n\nafter ${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
+  it('keeps a bare link after a blank line following the list', () => {
+    const body = `## Before Merge\n\n- [ ] Validate ${link('1')}\n- [ ] Design QA ${link('2')}\n\n${link('3')}\n`;
+    expect(ids(body)).toEqual(['3']);
   });
 
-  it('starts a section at a Setext heading', () => {
-    const body = `Before Merge\n============\n\n- ${link('1')}\n\n## Other\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
+  it('drops a link on the line right after the list (lazy continuation) and reports it', () => {
+    const body = `## Before Merge\n\n- [ ] QA not recommended\nAsana: ${link('1')}\n`;
+    expect(getAsanaTaskGIDsAndIgnoredFromText(body)).toEqual({
+      taskGIDs: [],
+      ignoredTaskGIDs: ['1'],
+    });
   });
 
-  it('ends a section at a Setext heading', () => {
-    const body = `## Before Merge\n\n- ${link('1')}\n\nOther\n-----\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
+  it('drops a paragraph between two checkboxes (frontend #9036 shape)', () => {
+    const body = [
+      '# Before Merge',
+      '',
+      '- [ ] Set up the analytics config',
+      '',
+      'QA Task for Kanika:',
+      `[Validate the thing](${taskLink('1213347057443927')})`,
+      '',
+      '- [ ] Another step',
+      '',
+      `Implementation: ${taskLink('42')}`,
+    ].join('\n');
+    expect(ids(body)).toEqual(['42']);
   });
 
-  it('does not end a section at a heading inside a fence or comment', () => {
+  it('drops a table, blockquote and sub-heading inside the checklist', () => {
+    const body = [
+      '## Before Merge',
+      '',
+      '- [ ] one',
+      '',
+      '| a | b |',
+      '|---|---|',
+      `| x | ${link('1')} |`,
+      '',
+      `> quoted ${link('2')}`,
+      '',
+      '### QA',
+      '',
+      `${link('3')}`,
+      '',
+      '- [ ] two',
+    ].join('\n');
+    expect(ids(body)).toEqual([]);
+  });
+
+  it('keeps a link that also appears outside an ignored section', () => {
+    const body = `## Author's Notes\n\n${link('1')}\n\n## Before Merge\n\n- [ ] ${link('1')}\n- [ ] ${link('2')}\n`;
+    expect(ids(body)).toEqual(['1']);
+  });
+
+  it('keeps prose with no list under Reviewer Notes', () => {
+    expect(ids(`## Reviewer Notes\n\nSee ${link('1')}\n`)).toEqual(['1']);
+  });
+
+  it('ends a section at a heading of the same or higher level, or a rule', () => {
+    expect(ids(`## Before Merge\n\n- ${link('1')}\n\n## Other\n\n- ${link('2')}`)).toEqual(['2']);
+    expect(ids(`### Before Merge\n\n- ${link('1')}\n\n# Other\n\n- ${link('2')}`)).toEqual(['2']);
+    expect(ids(`## Before Merge\n\n- ${link('1')}\n\n---\n\n- ${link('2')}`)).toEqual(['2']);
+    expect(ids(`## Before Merge\n\n- ${link('1')}\n\nOther\n-----\n\n- ${link('2')}`)).toEqual([
+      '2',
+    ]);
+  });
+
+  it('does not end a section at a deeper heading, or at headings inside fences/comments', () => {
     const body = [
       '## Before Merge',
       '',
@@ -90,25 +144,10 @@ describe('stripIgnoredSections', () => {
       '',
       link('2'),
     ].join('\n');
-    expect(gidsAfter(body)).toEqual(['2']);
+    expect(ids(body)).toEqual(['2']);
   });
 
-  it('does not start a section from a heading inside a comment or fence', () => {
-    const body = `<!--\n## Before Merge\n-->\n\n- ${link('1')}\n\n\`\`\`\n## After Merge\n\`\`\`\n\n- ${link('2')}`;
-    expect(stripIgnoredSections(body)).toBe(body);
-  });
-
-  it('does not open a comment for <!-- inside inline code', () => {
-    const body = `## Before Merge\n\n- use \`<!--\` here ${link('1')}\n\n## Other\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
-  });
-
-  it('does not open a fence for inline triple backticks', () => {
-    const body = `## Before Merge\n\n- \`\`\`x\`\`\` ${link('1')}\n\n## Other\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
-  });
-
-  it('ignores a heading inside a fence in a list item', () => {
+  it('ignores a fenced heading in a list item and inline code that looks like markup', () => {
     const body = [
       '## Before Merge',
       '',
@@ -116,28 +155,34 @@ describe('stripIgnoredSections', () => {
       '  ```',
       '  ## Example',
       '  ```',
-      `- ${link('1')}`,
+      `- \`<!--\` \`\`\`x\`\`\` ${link('1')}`,
       '',
       '## Other',
       '',
       link('2'),
     ].join('\n');
-    expect(gidsAfter(body)).toEqual(['2']);
-  });
-
-  it('matches the visible text of a linked heading and drops the heading line', () => {
-    const body = `## [Reviewer Notes](${link('9')})\n\n- ${link('1')}\n\n## Other\n\n${link('2')}`;
-    expect(gidsAfter(body)).toEqual(['2']);
+    expect(ids(body)).toEqual(['2']);
   });
 
   it('handles CRLF line endings and multiple sections', () => {
     const body = `## Author's Notes\r\n\r\n${link('1')}\r\n\r\n## Before Merge\r\n\r\n- ${link('2')}\r\n\r\n## After Merge\r\n\r\n- ${link('3')}\r\n\r\n## Other\r\n\r\n${link('4')}`;
-    expect(gidsAfter(body)).toEqual(['1', '4']);
+    expect(ids(body)).toEqual(['1', '4']);
+  });
+});
+
+describe('never rebuilds the body', () => {
+  it('keeps a link reference definition outside the sections', () => {
+    const body = `Implements [the task][t].\n\n[t]: ${taskLink('100')}\n\n## Before Merge\n\n- ${link('200')}\n`;
+    expect(ids(body)).toEqual(['100']);
+  });
+
+  it('keeps a link reference definition when there are no sections', () => {
+    expect(ids(`Implements [the task][t].\n\n[t]: ${taskLink('100')}\n`)).toEqual(['100']);
   });
 });
 
 describe('getAsanaTaskGIDsFromText', () => {
-  it('ignores task links in list items under Before Merge but keeps the rest', () => {
+  it('ignores QA links in a full template body but keeps the rest', () => {
     const body = [
       `## Author's Notes`,
       '',
@@ -156,10 +201,10 @@ describe('getAsanaTaskGIDsFromText', () => {
       '',
       `bare ${link('500')}`,
     ].join('\n');
-    expect(getAsanaTaskGIDsFromText(body)).toEqual(['100', '500']);
+    expect(ids(body)).toEqual(['100', '500']);
   });
 
   it('still finds links in a body with no sections', () => {
-    expect(getAsanaTaskGIDsFromText(`${taskLink('7')}\n${taskLink('7')}`)).toEqual(['7']);
+    expect(ids(`${taskLink('7')}\n${taskLink('7')}`)).toEqual(['7']);
   });
 });

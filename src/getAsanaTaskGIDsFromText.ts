@@ -1,8 +1,9 @@
-import { stripIgnoredSections } from './stripIgnoredSections';
+import * as core from '@actions/core';
+import { findIgnoredText } from './stripIgnoredSections';
 
-// getAsanaTaskGIDsFromText function copied from /diffy-mcdiffface/functions/updatePRBodyWithAsanaTaskURLs.ts
-export function getAsanaTaskGIDsFromText(text: string): string[] {
-  const asanaTaskGIDsInBodySorted = stripIgnoredSections(text)
+// Task IDs found in the text, one entry per matching line (not de-duplicated).
+function extractTaskGIDs(text: string): string[] {
+  return text
     .split('\r\n')
     .flatMap((line) => line.split('\n'))
     .flatMap((line) => {
@@ -32,12 +33,48 @@ export function getAsanaTaskGIDsFromText(text: string): string[] {
       }
       const { taskGID } = match.groups as { taskGID: string };
       return taskGID;
-    })
-    .sort((a, b) => a.localeCompare(b));
+    });
+}
 
-  const allUniqueAsanaGIDsSorted = Array.from(new Set([...asanaTaskGIDsInBodySorted])).sort(
-    (a, b) => a.localeCompare(b)
+function sortedUnique(gids: string[]): string[] {
+  return Array.from(new Set(gids)).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Task IDs mentioned in a PR body (or commit message), minus IDs that occur only under the
+ * `Before Merge`, `After Merge` and `Reviewer Notes` sections (QA and similar tasks). IDs are
+ * always read from the original text; the ignored part is only used to subtract. If the body
+ * can't be parsed, nothing is ignored.
+ */
+export function getAsanaTaskGIDsAndIgnoredFromText(text: string): {
+  taskGIDs: string[];
+  ignoredTaskGIDs: string[];
+} {
+  const all = extractTaskGIDs(text);
+
+  let ignoredOccurrences: string[] = [];
+  try {
+    ignoredOccurrences = extractTaskGIDs(findIgnoredText(text));
+  } catch (error) {
+    core.warning(
+      `Could not parse the body to find ignored sections, using all Asana links: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+
+  // An ID is ignored only if every occurrence of it is inside an ignored section.
+  const countIn = (list: string[], gid: string): number => list.filter((g) => g === gid).length;
+  const ignoredTaskGIDs = sortedUnique(ignoredOccurrences).filter(
+    (gid) => countIn(ignoredOccurrences, gid) >= countIn(all, gid)
   );
 
-  return allUniqueAsanaGIDsSorted;
+  return {
+    taskGIDs: sortedUnique(all).filter((gid) => !ignoredTaskGIDs.includes(gid)),
+    ignoredTaskGIDs,
+  };
+}
+
+export function getAsanaTaskGIDsFromText(text: string): string[] {
+  return getAsanaTaskGIDsAndIgnoredFromText(text).taskGIDs;
 }

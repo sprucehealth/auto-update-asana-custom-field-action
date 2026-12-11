@@ -34,30 +34,54 @@ function isIgnoredHeading(heading: Tokens.Heading): boolean {
 }
 
 /**
- * Removes the `Before Merge`, `After Merge` and `Reviewer Notes` sections from a PR body.
- * The body is parsed as CommonMark (via marked's lexer). A section starts at a heading (ATX or
- * Setext, any level) whose visible text matches, case-insensitively and ignoring a trailing colon.
- * It ends at the next heading of any level or a horizontal rule; that token is kept.
- * Within the section only list tokens are removed; paragraphs and other content are kept.
- * Headings inside HTML comments, code and list items are never treated as section boundaries.
+ * Returns the parts of a PR body whose Asana links must be ignored: for each `Before Merge`,
+ * `After Merge` or `Reviewer Notes` section, everything from its heading through the end of the
+ * last list in the section (so paragraphs, tables and sub-headings between checkboxes are
+ * included). Content after the last list, such as a bare implementation-task link, is not.
+ *
+ * The body is parsed as CommonMark (via marked's lexer). A heading matches on its visible text,
+ * case-insensitively, ignoring a trailing colon; ATX and Setext headings both count. A section
+ * ends at the next heading of the same or a higher level, or a horizontal rule. Headings inside
+ * HTML comments, code and list items are never section boundaries.
+ *
+ * The result is only meant for finding which links to ignore; the body itself is never rebuilt.
  */
-export function stripIgnoredSections(text: string): string {
-  let inIgnoredSection = false;
-  const kept: string[] = [];
+export function findIgnoredText(text: string): string {
+  const ignored: string[] = [];
+  let section: { depth: number; start: number; lastList: number } | null = null;
+  const tokens = lexer(text);
 
-  for (const token of lexer(text)) {
+  const closeSection = (): void => {
+    if (!section) {
+      return;
+    }
+    // Without a list only the heading itself is ignored.
+    const end = section.lastList >= 0 ? section.lastList : section.start;
+    ignored.push(
+      tokens
+        .slice(section.start, end + 1)
+        .map((token) => token.raw)
+        .join('')
+    );
+    section = null;
+  };
+
+  tokens.forEach((token, index) => {
     if (token.type === 'heading') {
-      inIgnoredSection = isIgnoredHeading(token as Tokens.Heading);
+      const heading = token as Tokens.Heading;
+      if (section && heading.depth <= section.depth) {
+        closeSection();
+      }
+      if (!section && isIgnoredHeading(heading)) {
+        section = { depth: heading.depth, start: index, lastList: -1 };
+      }
     } else if (token.type === 'hr') {
-      inIgnoredSection = false;
+      closeSection();
+    } else if (token.type === 'list' && section) {
+      section.lastList = index;
     }
-    // Inside an ignored section only list items (checklists, with their continuation lines and
-    // nested lists) are dropped; a plain paragraph such as a bare implementation-task link stays.
-    const dropped = inIgnoredSection && (token.type === 'list' || token.type === 'heading');
-    if (!dropped) {
-      kept.push(token.raw);
-    }
-  }
+  });
+  closeSection();
 
-  return kept.join('');
+  return ignored.join('\n');
 }
