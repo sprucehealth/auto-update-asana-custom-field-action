@@ -386,4 +386,8 @@ describe('round 3 review repros', () => {
     const body = `## [Reviewer Notes](${link('300')})\n\nJust prose.\n`;
     expect(result(body)).toEqual({ taskGIDs: ['300'], ignoredTaskGIDs: [] });
   });
+  it('treats <!--> as a complete comment', () => {
+    const body = `intro\n\n<!-->\n\n## Before Merge\n- [ ] QA ${link('2')}\n\nimpl ${link('5')}\n`;
+    expect(result(body)).toEqual({ taskGIDs: ['5'], ignoredTaskGIDs: ['2'] });
+  });
 });

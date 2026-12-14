@@ -119,7 +119,8 @@ function blankHtmlComments(source) {
         }
         const absOpener = lineStarts[lineIndex] + opener;
         const startsLine = line.slice(0, opener).trim() === '';
-        let closeAt = source.indexOf('-->', absOpener + 4);
+        // `<!-->` and `<!--->` are complete comments, so the closer may overlap the opener's dashes.
+        let closeAt = source.indexOf('-->', absOpener + 2);
         if (closeAt !== -1 && !startsLine) {
             const blankLine = source.slice(absOpener).search(/\n[ \t]*\n/);
             if (blankLine !== -1 && closeAt > absOpener + blankLine) {
