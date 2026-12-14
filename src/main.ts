@@ -2,7 +2,7 @@ import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { Octokit } from '@octokit/rest';
 import * as asana from 'asana';
-import { getAsanaTaskGIDsFromText } from './getAsanaTaskGIDsFromText';
+import { getAsanaTaskGIDsAndIgnoredFromText } from './getAsanaTaskGIDsFromText';
 
 const githubToken: string = core.getInput('githubToken', { required: false });
 if (!githubToken) {
@@ -47,6 +47,38 @@ const dontUpdateStatusFieldWhenReviewIsApprovedIfStatusFieldValueIsCurrentlyOneO
   .map((value) => value.trim())
   .filter(Boolean);
 
+/**
+ * On a push to main, returns the body of the pull request that the pushed commit merged.
+ * GitHub hard-wraps the squash commit message at 72 columns, and a wrapped line that starts with
+ * `#` or `- ` changes which links read as under Before Merge, so the PR body is the better source.
+ * Returns undefined (the caller falls back to the commit message) when no merged PR is found.
+ */
+async function mergedPRBodyForPush(): Promise<string | undefined> {
+  const commit = github.context.payload.commits?.[0];
+  const sha: string | undefined = commit?.id ?? github.context.sha;
+  if (!sha) {
+    return undefined;
+  }
+  try {
+    const { data: prs } = await octokit.repos.listPullRequestsAssociatedWithCommit({
+      owner: github.context.repo.owner,
+      repo: github.context.repo.repo,
+      commit_sha: sha,
+    });
+    const merged = prs.find((pr) => pr.merge_commit_sha === sha && pr.merged_at);
+    if (merged?.body) {
+      core.info(`📄 Reading task links from the body of merged PR #${merged.number}`);
+      return merged.body;
+    }
+    core.info('ℹ️ No merged PR found for the pushed commit; reading the commit message');
+  } catch (error) {
+    core.warning(
+      `Could not look up the merged PR for ${sha}; reading the commit message: ${error}`
+    );
+  }
+  return undefined;
+}
+
 export async function run(): Promise<void> {
   try {
     core.info(`Triggered by event name: ${github.context.eventName}`);
@@ -72,7 +104,9 @@ export async function run(): Promise<void> {
       github.context.eventName === 'pull_request_review';
 
     const body =
-      github.context.payload.pull_request?.body ?? github.context.payload.commits?.[0]?.message;
+      github.context.payload.pull_request?.body ??
+      (triggerIsPushToMain ? await mergedPRBodyForPush() : undefined) ??
+      github.context.payload.commits?.[0]?.message;
     if (!body) {
       // core.info(`ℹ️ github.context: ${JSON.stringify(github.context)}`);
       core.info(
@@ -106,7 +140,12 @@ export async function run(): Promise<void> {
       .filter(Boolean);
     const labelToApplyToPRWhenApproved: string = core.getInput('labelToApplyToPRWhenApproved');
 
-    const taskIDs = getAsanaTaskGIDsFromText(body);
+    const { taskGIDs: taskIDs, ignoredTaskGIDs } = getAsanaTaskGIDsAndIgnoredFromText(body);
+    if (ignoredTaskGIDs.length > 0) {
+      core.info(
+        `🙈 Ignoring ${ignoredTaskGIDs.length} Asana link(s) under Before Merge/After Merge/Reviewer Notes: ${ignoredTaskGIDs.join(', ')}`
+      );
+    }
     for (const taskID of taskIDs) {
       core.info(`🎬 Attempting to update mentioned task ${taskID}`);
 

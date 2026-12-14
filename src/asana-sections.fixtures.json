@@ -1,0 +1,168 @@
+[
+  {
+    "name": "links on list items in the three sections are ignored",
+    "body": "## Author's Notes\nWork https://app.asana.com/0/1/1\n\n## Before Merge\n- [ ] QA: [Validate](https://app.asana.com/0/1/2)\n\n## After Merge\n- [ ] Do https://app.asana.com/0/1/3\n\n## Reviewer Notes\n- Watch for https://app.asana.com/0/1/4\n",
+    "ids": [
+      "1"
+    ],
+    "ignored": [
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  {
+    "name": "a bare link after a blank line following the list is kept",
+    "body": "## Before Merge\n- [ ] QA: [Validate](https://app.asana.com/0/1/2)\n\nImplementation task: https://app.asana.com/0/1/5\n",
+    "ids": [
+      "5"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "checklist then a bare link with no heading between, after a blank line, is kept",
+    "body": "## Before Merge\n- [ ] a\n- [ ] QA https://app.asana.com/0/1/2\n\nhttps://app.asana.com/0/1/5\n",
+    "ids": [
+      "5"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a lazy continuation link with no blank line is dropped",
+    "body": "## Before Merge\n- [ ] QA: see\nhttps://app.asana.com/0/1/2\n\nAfter https://app.asana.com/0/1/7\n",
+    "ids": [
+      "7"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "an indented continuation after a blank line is dropped",
+    "body": "## Before Merge\n- [ ] QA: see\n\n    https://app.asana.com/0/1/2\n\nAfter https://app.asana.com/0/1/7\n",
+    "ids": [
+      "7"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a paragraph between two checkboxes is dropped",
+    "body": "## Before Merge\n- [ ] one\n\nNote https://app.asana.com/0/1/2\n\n- [ ] two\n",
+    "ids": [],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a table, a blockquote and a sub-heading inside the checklist are dropped",
+    "body": "## Before Merge\n- [ ] one\n\n| a | b |\n| - | - |\n| https://app.asana.com/0/1/2 | x |\n\n> quote https://app.asana.com/0/1/3\n\n### Sign-offs\n\n- [ ] two https://app.asana.com/0/1/4\n",
+    "ids": [],
+    "ignored": [
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  {
+    "name": "an ID present both inside and outside is kept",
+    "body": "## Author's Notes\nWork https://app.asana.com/0/1/1\n\n## Before Merge\n- [ ] QA for https://app.asana.com/0/1/1 and https://app.asana.com/0/1/2\n",
+    "ids": [
+      "1"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a link reference definition outside the sections is kept",
+    "body": "## Author's Notes\nSee [task][t]\n\n## Before Merge\n- [ ] QA https://app.asana.com/0/1/2\n\n[t]: https://app.asana.com/0/1/9\n",
+    "ids": [
+      "9"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a same-level heading ends the section",
+    "body": "## Before Merge\n- [ ] x https://app.asana.com/0/1/2\n## Other\n- y https://app.asana.com/0/1/3\n",
+    "ids": [
+      "3"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "a rule ends the section",
+    "body": "## Before Merge\n- [ ] a https://app.asana.com/0/1/2\n\n---\n\n- env https://app.asana.com/0/1/3\n",
+    "ids": [
+      "3"
+    ],
+    "ignored": [
+      "2"
+    ]
+  },
+  {
+    "name": "heading variants, case and numbered or star items",
+    "body": "### before merge:\n1. [ ] a https://app.asana.com/0/1/2\n* b https://app.asana.com/0/1/3\n\n# AFTER MERGE\n+ c https://app.asana.com/0/1/4\n",
+    "ids": [],
+    "ignored": [
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  {
+    "name": "a section with no list ignores nothing",
+    "body": "## Before Merge\nJust prose https://app.asana.com/0/1/2\n",
+    "ids": [
+      "2"
+    ],
+    "ignored": []
+  },
+  {
+    "name": "no sections keeps everything",
+    "body": "See https://app.asana.com/0/1/8 and https://app.asana.com/0/1/9",
+    "ids": [
+      "8",
+      "9"
+    ],
+    "ignored": []
+  },
+  {
+    "name": "a heading inside a fenced example between checklist items does not end the section",
+    "body": "## Before Merge\n- [ ] QA: [Validate](https://app.asana.com/0/1/2)\n\n```md\n## Example\n```\n\n- [ ] Design QA: [Review](https://app.asana.com/0/1/3)\n\nImplementation task: https://app.asana.com/0/1/5\n",
+    "ids": [
+      "5"
+    ],
+    "ignored": [
+      "2",
+      "3"
+    ]
+  },
+  {
+    "name": "a heading inside an HTML comment does not end the section",
+    "body": "## Before Merge\n- [ ] QA https://app.asana.com/0/1/2\n<!--\n## Hidden\n-->\n- [ ] Design QA https://app.asana.com/0/1/3\n",
+    "ids": [],
+    "ignored": [
+      "2",
+      "3"
+    ]
+  },
+  {
+    "name": "a Before Merge heading inside a fence is not a section",
+    "body": "```\n## Before Merge\n- [ ] x https://app.asana.com/0/1/2\n```\n\nWork https://app.asana.com/0/1/5\n",
+    "ids": [
+      "2",
+      "5"
+    ],
+    "ignored": []
+  }
+]

@@ -1,6 +1,9 @@
-// getAsanaTaskGIDsFromText function copied from /diffy-mcdiffface/functions/updatePRBodyWithAsanaTaskURLs.ts
-export function getAsanaTaskGIDsFromText(text: string): string[] {
-  const asanaTaskGIDsInBodySorted = text
+import * as core from '@actions/core';
+import { findIgnoredRanges, normalizeNewlines, TextRange } from './stripIgnoredSections';
+
+// Task IDs found in the text, one entry per matching line (not de-duplicated).
+function extractTaskGIDs(text: string): string[] {
+  return text
     .split('\r\n')
     .flatMap((line) => line.split('\n'))
     .flatMap((line) => {
@@ -30,12 +33,68 @@ export function getAsanaTaskGIDsFromText(text: string): string[] {
       }
       const { taskGID } = match.groups as { taskGID: string };
       return taskGID;
-    })
-    .sort((a, b) => a.localeCompare(b));
+    });
+}
 
-  const allUniqueAsanaGIDsSorted = Array.from(new Set([...asanaTaskGIDsInBodySorted])).sort(
-    (a, b) => a.localeCompare(b)
-  );
+function sortedUnique(gids: string[]): string[] {
+  return Array.from(new Set(gids)).sort((a, b) => a.localeCompare(b));
+}
 
-  return allUniqueAsanaGIDsSorted;
+const ASANA_URL_RE = /https:\/\/app\.asana\.com[^\s)<>\]"'|]*/g;
+
+// Every task ID that has a link in the text, counting every URL (not just the first on a line).
+function allTaskGIDs(text: string): Set<string> {
+  const found = new Set(extractTaskGIDs(text));
+  for (const [url] of text.matchAll(ASANA_URL_RE)) {
+    extractTaskGIDs(url).forEach((gid) => found.add(gid));
+  }
+  return found;
+}
+
+function removeRanges(text: string, ranges: TextRange[]): string {
+  let result = '';
+  let cursor = 0;
+  for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+    result += text.slice(cursor, range.start) + '\n';
+    cursor = Math.max(cursor, range.end);
+  }
+  return result + text.slice(cursor);
+}
+
+/**
+ * Task IDs mentioned in a PR body (or commit message), minus IDs that are linked only under the
+ * `Before Merge`, `After Merge` and `Reviewer Notes` sections (QA and similar tasks). The
+ * candidates are the IDs the action has always found in the original text; an ID is ignored only
+ * if no link to it exists outside the ignored ranges. If the body can't be parsed, nothing is
+ * ignored.
+ */
+export function getAsanaTaskGIDsAndIgnoredFromText(text: string): {
+  taskGIDs: string[];
+  ignoredTaskGIDs: string[];
+} {
+  const candidates = sortedUnique(extractTaskGIDs(text));
+
+  let ignoredTaskGIDs: string[] = [];
+  try {
+    const ranges = findIgnoredRanges(text);
+    if (ranges.length > 0) {
+      const outside = allTaskGIDs(removeRanges(normalizeNewlines(text), ranges));
+      ignoredTaskGIDs = candidates.filter((gid) => !outside.has(gid));
+    }
+  } catch (error) {
+    core.warning(
+      `Could not parse the body to find ignored sections, using all Asana links: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+
+  return {
+    taskGIDs: candidates.filter((gid) => !ignoredTaskGIDs.includes(gid)),
+    ignoredTaskGIDs,
+  };
+}
+
+export function getAsanaTaskGIDsFromText(text: string): string[] {
+  return getAsanaTaskGIDsAndIgnoredFromText(text).taskGIDs;
 }
