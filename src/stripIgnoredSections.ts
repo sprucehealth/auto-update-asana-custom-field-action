@@ -276,11 +276,14 @@ export function findIgnoredRanges(text: string): TextRange[] {
   };
 
   const ranges: TextRange[] = [];
-  let section: { depth: number; start: number; end: number } | null = null;
+  let section: { depth: number; start: number; end: number; hasList: boolean } | null = null;
 
+  // A section with no list ignores nothing, not even a link in its heading.
   const closeSection = (): void => {
     if (section) {
-      ranges.push({ start: section.start, end: section.end });
+      if (section.hasList) {
+        ranges.push({ start: section.start, end: section.end });
+      }
       section = null;
     }
   };
@@ -295,11 +298,12 @@ export function findIgnoredRanges(text: string): TextRange[] {
         closeSection();
       }
       if (!section && isIgnoredHeading(heading)) {
-        section = { depth: heading.depth, start: span.start, end: span.end };
+        section = { depth: heading.depth, start: span.start, end: span.end, hasList: false };
       }
     } else if (token.type === 'hr') {
       closeSection();
     } else if (section && containsList(token)) {
+      section.hasList = true;
       section.end = token.type === 'list' ? span.end : lastListEnd(token, lineOf(span.start));
     }
   });
